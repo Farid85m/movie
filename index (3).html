@@ -1,0 +1,3883 @@
+<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Diziflix — Film & Dizi İzle</title>
+  <meta name="description" content="Diziflix — Türkçe dublaj ve altyazılı HD filmler, 4K kalitesinde ücretsiz izle.">
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500;600;700&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+
+  <!-- ══ FIREBASE ══ -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import {
+      getAuth, onAuthStateChanged, signOut,
+      createUserWithEmailAndPassword, signInWithEmailAndPassword,
+      GoogleAuthProvider, signInWithPopup, updateProfile
+    } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+    import {
+      getFirestore, collection, addDoc, getDocs, query, where, orderBy, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    // 🔴 firebase.google.com → Proje oluştur → Web uygulaması ekle → Config kopyala
+    // 🔴 firebase.google.com → Proje oluştur → Web uygulaması ekle → Bilgileri buraya yapıştır:
+    const firebaseConfig = {
+      apiKey: "AIzaSy...",
+      authDomain: "PROJE_ID.firebaseapp.com",
+      projectId: "PROJE_ID",
+      storageBucket: "PROJE_ID.appspot.com",
+      messagingSenderId: "...",
+      appId: "..."
+    };
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const gProv = new GoogleAuthProvider();
+
+    onAuthStateChanged(auth, user => {
+      window._mfUser = user;
+      const ab = document.getElementById('authBtns');
+      const um = document.getElementById('userMenu');
+      if (!ab || !um) return;
+      if (user) {
+        ab.style.display = 'none'; um.style.display = 'flex';
+        const ini = (user.displayName || user.email)[0].toUpperCase();
+        document.getElementById('uAvatar').textContent = ini;
+        document.getElementById('uName').textContent = user.displayName || user.email.split('@')[0];
+        document.getElementById('uEmail').textContent = user.email;
+        renderCW();
+      } else {
+        ab.style.display = 'flex'; um.style.display = 'none';
+      }
+    });
+
+    window.mfLogin = async () => {
+      const email = gv('lEmail'), pass = gv('lPass');
+      clearAErr(); if (!email || !pass) return showAErr('E-posta ve şifre girin.');
+      try { setBusy(true); await signInWithEmailAndPassword(auth, email, pass); closeAuth(); }
+      catch (e) { showAErr(fbE(e.code)); } finally { setBusy(false); }
+    };
+    window.mfRegister = async () => {
+      const name = gv('rName'), email = gv('rEmail'), pass = gv('rPass'), conf = gv('rConf');
+      clearAErr();
+      if (!name) return showAErr('Ad Soyad girin.');
+      if (!email) return showAErr('E-posta girin.');
+      if (pass.length < 6) return showAErr('Şifre en az 6 karakter olmalı.');
+      if (pass !== conf) return showAErr('Şifreler eşleşmiyor.');
+      try {
+        setBusy(true);
+        const c = await createUserWithEmailAndPassword(auth, email, pass);
+        await updateProfile(c.user, { displayName: name });
+        closeAuth();
+      } catch (e) { showAErr(fbE(e.code)); } finally { setBusy(false); }
+    };
+    window.mfGoogle = async () => {
+      try { setBusy(true); await signInWithPopup(auth, gProv); closeAuth(); }
+      catch (e) { showAErr(fbE(e.code)); } finally { setBusy(false); }
+    };
+    window.mfSignOut = async () => { await signOut(auth); ddClose(); };
+
+    window.submitComment = async (filmUrl, filmTitle) => {
+      if (!window._mfUser) { openAuth('login'); return; }
+      const inp = document.getElementById('commentInput');
+      const txt = inp?.value?.trim();
+      if (!txt) return;
+      try {
+        await addDoc(collection(db, 'comments'), {
+          filmUrl, filmTitle, text: txt,
+          user: window._mfUser.displayName || window._mfUser.email.split('@')[0],
+          uid: window._mfUser.uid, ts: serverTimestamp()
+        });
+        inp.value = '';
+        loadComments(filmUrl);
+      } catch (e) { console.log(e); }
+    };
+    window.loadComments = async (filmUrl) => {
+      const box = document.getElementById('commentsList');
+      if (!box) return;
+      box.innerHTML = '<p style="color:var(--mu);font-size:12px;padding:8px 0">Yorumlar yükleniyor...</p>';
+      try {
+        const q2 = query(collection(db, 'comments'), where('filmUrl', '==', filmUrl), orderBy('ts', 'desc'));
+        const snap = await getDocs(q2);
+        if (snap.empty) { box.innerHTML = '<p style="color:var(--mu);font-size:12px;padding:8px 0">İlk yorumu sen yaz!</p>'; return; }
+        box.innerHTML = snap.docs.map(d => {
+          const c = d.data();
+          return `<div class="cm-item">
+        <div class="cm-av">${c.user[0].toUpperCase()}</div>
+        <div><div class="cm-user">${c.user}</div><div class="cm-txt">${c.text}</div></div>
+      </div>`;
+        }).join('');
+      } catch (e) { box.innerHTML = '<p style="color:var(--mu);font-size:12px">Yorumlar yüklenemedi.</p>'; }
+    };
+
+    function gv(id) { return document.getElementById(id)?.value?.trim() || ''; }
+    function showAErr(m) { const el = document.getElementById('authErr'); el.textContent = m; el.style.display = 'block'; }
+    function clearAErr() { const el = document.getElementById('authErr'); el.textContent = ''; el.style.display = 'none'; }
+    function setBusy(on) { ['lBtn', 'rBtn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = on; }); }
+    function fbE(c) {
+      return ({
+        'auth/email-already-in-use': 'Bu e-posta kullanımda.', 'auth/invalid-email': 'Geçersiz e-posta.',
+        'auth/weak-password': 'Şifre çok zayıf.', 'auth/user-not-found': 'Kullanıcı bulunamadı.',
+        'auth/wrong-password': 'Şifre hatalı.', 'auth/invalid-credential': 'E-posta veya şifre hatalı.',
+        'auth/too-many-requests': 'Çok fazla deneme.', 'auth/popup-closed-by-user': 'İptal edildi.'
+      })[c] || 'Hata oluştu.';
+    }
+  </script>
+
+  <style>
+    *,
+    *::before,
+    *::after {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box
+    }
+
+    :root {
+      --or: #e50914;
+      --or2: #b81d24;
+      --ac: #e50914;
+      --bg: #141414;
+      --bg2: #1a1a1a;
+      --bg3: #222;
+      --bg4: #2a2a2a;
+      --bd: #ffffff10;
+      --bd2: #ffffff1a;
+      --bd3: #ffffff28;
+      --mu: #aaa;
+      --di: #ffffff18;
+      --gd: #fbbf24;
+      --r: 6px;
+    }
+
+    html {
+      scroll-behavior: smooth
+    }
+
+    body {
+      background: var(--bg);
+      color: #fff;
+      font-family: 'DM Sans', sans-serif;
+      min-height: 100vh;
+      overflow-x: hidden
+    }
+
+    a {
+      text-decoration: none;
+      color: inherit
+    }
+
+    button {
+      cursor: pointer;
+      font-family: 'DM Sans', sans-serif
+    }
+
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px
+    }
+
+    ::-webkit-scrollbar-track {
+      background: var(--bg3)
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #ffffff22;
+      border-radius: 2px
+    }
+
+    /* ── TICKER ── */
+    .ticker {
+      background: #e5091408;
+      border-bottom: 0.5px solid #e5091422;
+      overflow: hidden;
+      padding: 6px 0;
+      position: relative;
+      z-index: 20
+    }
+
+    .tick-inner {
+      display: flex;
+      gap: 60px;
+      white-space: nowrap;
+      animation: tick 40s linear infinite
+    }
+
+    .tick-inner span {
+      font-size: 11px;
+      color: #e5091488
+    }
+
+    .tick-inner span::before {
+      content: '▶  '
+    }
+
+    @keyframes tick {
+      from {
+        transform: translateX(0)
+      }
+
+      to {
+        transform: translateX(-50%)
+      }
+    }
+
+    /* ── HEADER ── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 36px;
+      height: 64px;
+      border-bottom: 0.5px solid var(--bd);
+      position: sticky;
+      top: 0;
+      z-index: 200;
+      background: #141414f5;
+      backdrop-filter: blur(16px);
+      gap: 16px
+    }
+
+    .logo {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 30px;
+      color: #fff;
+      flex-shrink: 0;
+      letter-spacing: 2px;
+      display: flex;
+      align-items: center;
+      gap: 2px
+    }
+
+    .logo span {
+      color: var(--or)
+    }
+
+    .logo-badge {
+      font-size: 10px;
+      background: var(--or);
+      color: #fff;
+      padding: 2px 5px;
+      border-radius: 3px;
+      font-family: 'DM Sans', sans-serif;
+      font-weight: 700;
+      margin-left: 4px;
+      letter-spacing: 0;
+      vertical-align: middle
+    }
+
+    /* SEARCH */
+    .srch-wrap {
+      flex: 1;
+      max-width: 360px;
+      position: relative
+    }
+
+    .srch-wrap i.srch-icon {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--mu);
+      font-size: 15px;
+      pointer-events: none
+    }
+
+    .srch-input {
+      width: 100%;
+      background: #2a2a2a;
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      padding: 9px 16px 9px 40px;
+      color: #fff;
+      font-size: 13px;
+      font-family: 'DM Sans', sans-serif;
+      outline: none;
+      transition: border-color .2s
+    }
+
+    .srch-input::placeholder {
+      color: var(--mu)
+    }
+
+    .srch-input:focus {
+      border-color: #e5091466;
+      background: #333
+    }
+
+    .srch-drop {
+      position: absolute;
+      top: calc(100%+6px);
+      left: 0;
+      right: 0;
+      background: #1e1e1e;
+      border: 0.5px solid var(--bd3);
+      border-radius: 10px;
+      max-height: 380px;
+      overflow-y: auto;
+      display: none;
+      box-shadow: 0 20px 50px #000000bb;
+      z-index: 300
+    }
+
+    .srch-drop.show {
+      display: block
+    }
+
+    .srch-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      cursor: pointer;
+      transition: background .15s;
+      border-bottom: 0.5px solid var(--bd)
+    }
+
+    .srch-item:last-child {
+      border-bottom: none
+    }
+
+    .srch-item:hover {
+      background: #ffffff08
+    }
+
+    .si-thumb {
+      width: 38px;
+      height: 54px;
+      border-radius: 5px;
+      object-fit: cover;
+      background: var(--bg3);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center
+    }
+
+    .si-thumb img {
+      width: 38px;
+      height: 54px;
+      object-fit: cover;
+      border-radius: 5px
+    }
+
+    .si-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: #fff;
+      margin-bottom: 3px
+    }
+
+    .si-meta {
+      font-size: 11px;
+      color: var(--mu)
+    }
+
+    /* AUTH BTNS */
+    #authBtns {
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 18px;
+      border-radius: var(--r);
+      font-size: 12px;
+      font-weight: 600;
+      border: 0.5px solid var(--bd2);
+      background: transparent;
+      color: #fff;
+      transition: all .2s;
+      white-space: nowrap;
+      letter-spacing: .3px
+    }
+
+    .btn:hover {
+      background: #ffffff0d
+    }
+
+    .btn.primary {
+      background: var(--or);
+      border-color: var(--or)
+    }
+
+    .btn.primary:hover {
+      background: var(--or2)
+    }
+
+    .btn i {
+      font-size: 14px
+    }
+
+    /* USER MENU */
+    #userMenu {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      position: relative
+    }
+
+    .u-av {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--or);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      border: 2px solid #e5091455;
+      flex-shrink: 0
+    }
+
+    .u-name {
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      max-width: 110px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap
+    }
+
+    .u-dd {
+      position: absolute;
+      top: calc(100%+10px);
+      right: 0;
+      background: #1e1e1e;
+      border: 0.5px solid var(--bd3);
+      border-radius: 12px;
+      min-width: 210px;
+      display: none;
+      flex-direction: column;
+      box-shadow: 0 16px 40px #000000bb;
+      z-index: 400;
+      overflow: hidden
+    }
+
+    .u-dd.open {
+      display: flex
+    }
+
+    .u-dd-head {
+      padding: 14px 16px;
+      border-bottom: 0.5px solid var(--bd);
+      background: #ffffff05
+    }
+
+    .u-dd-name {
+      font-size: 13px;
+      font-weight: 600
+    }
+
+    .u-dd-email {
+      font-size: 11px;
+      color: var(--mu);
+      margin-top: 2px
+    }
+
+    .dd-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      font-size: 12px;
+      color: var(--mu);
+      border: none;
+      background: transparent;
+      text-align: left;
+      width: 100%;
+      transition: background .15s
+    }
+
+    .dd-item:hover {
+      background: #ffffff08;
+      color: #fff
+    }
+
+    .dd-item.red {
+      color: #ff6b6b
+    }
+
+    .dd-item.red:hover {
+      background: #ff444410
+    }
+
+    /* ── NAV ── */
+    .nav-wrap {
+      position: sticky;
+      top: 64px;
+      z-index: 100;
+      background: #141414f5;
+      backdrop-filter: blur(12px);
+      border-bottom: 0.5px solid var(--bd)
+    }
+
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      max-width: 1500px;
+      margin: 0 auto;
+      padding: 0 36px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      gap: 0
+    }
+
+    .nav-inner::-webkit-scrollbar {
+      display: none
+    }
+
+    .nav-inner a {
+      color: var(--mu);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 13px 12px;
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+      transition: all .2s;
+      display: flex;
+      align-items: center;
+      gap: 5px
+    }
+
+    .nav-inner a:hover {
+      color: #fff
+    }
+
+    .nav-inner a.active {
+      color: #fff;
+      border-bottom-color: var(--or)
+    }
+
+    .nav-inner a.hl {
+      color: var(--or)
+    }
+
+    .nav-sep {
+      width: 0.5px;
+      height: 18px;
+      background: var(--bd2);
+      margin: 0 4px;
+      flex-shrink: 0
+    }
+
+    /* ── LAYOUT ── */
+    .page-wrap {
+      display: grid;
+      grid-template-columns: 1fr 272px;
+      max-width: 1500px;
+      margin: 0 auto;
+      position: relative;
+      z-index: 1;
+      min-height: 80vh
+    }
+
+    main {
+      padding: 24px 36px;
+      min-width: 0
+    }
+
+    aside {
+      border-left: 0.5px solid var(--bd);
+      background: var(--bg2);
+      padding: 22px 16px;
+      min-width: 0
+    }
+
+    /* ── HERO ── */
+    .hero {
+      border-radius: 10px;
+      overflow: hidden;
+      margin-bottom: 28px;
+      position: relative;
+      min-height: 260px;
+      display: flex;
+      align-items: flex-end;
+      background: #000
+    }
+
+    .hero-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: .5
+    }
+
+    .hero-bg-ph {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, #1a0014, #000814, #140014)
+    }
+
+    .hero-grad {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to right, #141414 35%, transparent 75%),
+        linear-gradient(to top, #141414 0%, transparent 50%)
+    }
+
+    .hero-content {
+      position: relative;
+      z-index: 2;
+      max-width: 460px;
+      padding: 32px
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #e5091422;
+      border: 0.5px solid #e5091444;
+      color: var(--or);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+      letter-spacing: .5px
+    }
+
+    .hero-title {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 42px;
+      letter-spacing: 1px;
+      line-height: 1.05;
+      margin-bottom: 8px
+    }
+
+    .hero-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 10px;
+      flex-wrap: wrap
+    }
+
+    .hero-meta span {
+      font-size: 12px;
+      color: var(--mu);
+      display: flex;
+      align-items: center;
+      gap: 4px
+    }
+
+    .hero-meta .gold {
+      color: var(--gd)
+    }
+
+    .hero-desc {
+      font-size: 13px;
+      color: #ffffffaa;
+      line-height: 1.65;
+      margin-bottom: 18px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden
+    }
+
+    .hero-btns {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap
+    }
+
+    .h-play {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 24px;
+      background: var(--or);
+      border: none;
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      transition: background .2s
+    }
+
+    .h-play:hover {
+      background: var(--or2)
+    }
+
+    .h-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 22px;
+      background: #ffffff18;
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 500
+    }
+
+    /* ── SECTION ── */
+    .sec-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px
+    }
+
+    .sec-title {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 20px;
+      letter-spacing: 1px;
+      display: flex;
+      align-items: center;
+      gap: 10px
+    }
+
+    .sec-title::before {
+      content: '';
+      display: block;
+      width: 3px;
+      height: 20px;
+      background: var(--or);
+      border-radius: 2px;
+      flex-shrink: 0
+    }
+
+    .sec-more {
+      font-size: 12px;
+      color: var(--mu);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      transition: color .2s
+    }
+
+    .sec-more:hover {
+      color: var(--or)
+    }
+
+    /* ── TOP 10 ── */
+    .top10-row {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 6px;
+      margin-bottom: 28px
+    }
+
+    .top10-row::-webkit-scrollbar {
+      display: none
+    }
+
+    .t10 {
+      flex-shrink: 0;
+      width: 120px;
+      cursor: pointer;
+      position: relative
+    }
+
+    .t10-num {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 72px;
+      line-height: 1;
+      position: absolute;
+      bottom: -10px;
+      left: -6px;
+      z-index: 2;
+      color: var(--bg);
+      -webkit-text-stroke: 2px #ffffff28
+    }
+
+    .t10-poster {
+      width: 100%;
+      aspect-ratio: 2/3;
+      border-radius: var(--r);
+      overflow: hidden;
+      position: relative;
+      z-index: 3;
+      border: 0.5px solid var(--bd);
+      background: var(--bg3)
+    }
+
+    .t10-poster img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform .25s
+    }
+
+    .t10:hover .t10-poster img {
+      transform: scale(1.06)
+    }
+
+    .t10-ph {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #1a1a2e, #0d0d1a)
+    }
+
+    .t10-ph i {
+      font-size: 28px;
+      color: var(--di)
+    }
+
+    /* ── MOVIE GRID ── */
+    .m-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 22px
+    }
+
+    .card {
+      border-radius: var(--r);
+      overflow: hidden;
+      cursor: pointer;
+      background: var(--bg3);
+      transition: transform .22s, box-shadow .22s;
+      border: 0.5px solid var(--bd)
+    }
+
+    .card:hover {
+      transform: translateY(-5px);
+      box-shadow: 0 18px 45px #000000aa;
+      border-color: var(--bd2)
+    }
+
+    .c-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 2/3;
+      overflow: hidden;
+      background: var(--bg3)
+    }
+
+    .c-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform .3s
+    }
+
+    .card:hover .c-wrap img {
+      transform: scale(1.06)
+    }
+
+    .c-ph {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: linear-gradient(135deg, #1a1a2e, #0d0d18)
+    }
+
+    .c-ph i {
+      font-size: 30px;
+      color: var(--di)
+    }
+
+    .c-ph span {
+      font-size: 8px;
+      color: var(--di);
+      font-weight: 600;
+      letter-spacing: .5px;
+      text-align: center;
+      padding: 0 6px;
+      line-height: 1.4
+    }
+
+    .c-flags {
+      position: absolute;
+      top: 7px;
+      left: 7px;
+      display: flex;
+      gap: 2px;
+      font-size: 12px
+    }
+
+    .c-badge {
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      font-size: 8px;
+      font-weight: 700;
+      padding: 3px 6px;
+      border-radius: 4px
+    }
+
+    .c-badge.hd {
+      background: #1a1a2e;
+      border: 0.5px solid var(--bd2);
+      color: #ffffffbb
+    }
+
+    .c-badge.b1080 {
+      background: #e50914;
+      color: #fff
+    }
+
+    .c-badge.b4k {
+      background: #7b2fff;
+      color: #fff
+    }
+
+    .c-rat {
+      position: absolute;
+      bottom: 7px;
+      right: 7px;
+      background: #000000cc;
+      color: var(--gd);
+      font-size: 9px;
+      font-weight: 700;
+      padding: 3px 7px;
+      border-radius: 4px;
+      backdrop-filter: blur(4px)
+    }
+
+    .c-ov {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to top, #000000f0 0%, transparent 55%);
+      opacity: 0;
+      transition: opacity .25s;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding: 10px;
+      pointer-events: none
+    }
+
+    .card:hover .c-ov {
+      opacity: 1
+    }
+
+    .c-play {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--or);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 4px
+    }
+
+    .c-play i {
+      font-size: 14px
+    }
+
+    .c-info {
+      padding: 8px 10px 10px
+    }
+
+    .c-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: #fff;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-bottom: 2px
+    }
+
+    .c-year {
+      font-size: 10px;
+      color: var(--mu)
+    }
+
+    /* ── CONTINUE WATCHING ── */
+    .cw-row {
+      display: flex;
+      gap: 12px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin-bottom: 28px;
+      padding-bottom: 4px
+    }
+
+    .cw-row::-webkit-scrollbar {
+      display: none
+    }
+
+    .cw-card {
+      flex-shrink: 0;
+      width: 170px;
+      cursor: pointer
+    }
+
+    .cw-poster {
+      width: 100%;
+      aspect-ratio: 16/9;
+      border-radius: var(--r);
+      overflow: hidden;
+      background: var(--bg3);
+      border: 0.5px solid var(--bd);
+      position: relative
+    }
+
+    .cw-poster img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover
+    }
+
+    .cw-ph {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg3)
+    }
+
+    .cw-ph i {
+      font-size: 22px;
+      color: var(--di)
+    }
+
+    .cw-prog {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: var(--bd2)
+    }
+
+    .cw-prog-in {
+      height: 100%;
+      background: var(--or);
+      border-radius: 2px
+    }
+
+    .cw-play-ov {
+      position: absolute;
+      inset: 0;
+      background: #000000aa;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transition: opacity .2s
+    }
+
+    .cw-card:hover .cw-play-ov {
+      opacity: 1
+    }
+
+    .cw-play-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: var(--or);
+      display: flex;
+      align-items: center;
+      justify-content: center
+    }
+
+    .cw-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: #fff;
+      margin-top: 7px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap
+    }
+
+    .cw-sub {
+      font-size: 10px;
+      color: var(--mu);
+      margin-top: 2px
+    }
+
+    /* ── COMING SOON ── */
+    .cs-row {
+      display: flex;
+      gap: 12px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin-bottom: 28px;
+      padding-bottom: 4px
+    }
+
+    .cs-row::-webkit-scrollbar {
+      display: none
+    }
+
+    .cs-card {
+      flex-shrink: 0;
+      width: 140px;
+      cursor: pointer
+    }
+
+    .cs-poster {
+      width: 100%;
+      aspect-ratio: 2/3;
+      border-radius: var(--r);
+      overflow: hidden;
+      background: var(--bg3);
+      border: 0.5px solid var(--bd);
+      position: relative
+    }
+
+    .cs-poster img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      filter: brightness(.55);
+      transition: filter .2s
+    }
+
+    .cs-card:hover .cs-poster img {
+      filter: brightness(.7)
+    }
+
+    .cs-ph {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #1a1a2e, #0d0d1a)
+    }
+
+    .cs-ph i {
+      font-size: 28px;
+      color: var(--di)
+    }
+
+    .cs-date {
+      position: absolute;
+      bottom: 8px;
+      left: 6px;
+      right: 6px;
+      background: var(--or);
+      color: #fff;
+      font-size: 9px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 4px;
+      text-align: center;
+      letter-spacing: .5px
+    }
+
+    .cs-title {
+      font-size: 11px;
+      font-weight: 500;
+      color: #fff;
+      margin-top: 7px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap
+    }
+
+    .cs-sub {
+      font-size: 10px;
+      color: var(--mu);
+      margin-top: 2px
+    }
+
+    /* ── AD BANNERS ── */
+    .ad-full {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border-radius: var(--r);
+      border: 0.5px solid;
+      padding: 14px 20px;
+      margin-bottom: 20px;
+      position: relative;
+      overflow: hidden;
+      transition: transform .18s, opacity .2s
+    }
+
+    .ad-full:hover {
+      transform: translateY(-2px)
+    }
+
+    .ad-l {
+      display: flex;
+      align-items: center;
+      gap: 14px
+    }
+
+    .ad-em {
+      font-size: 36px;
+      line-height: 1;
+      flex-shrink: 0
+    }
+
+    .ad-tag {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      margin-bottom: 2px
+    }
+
+    .ad-ttl {
+      font-size: 13px;
+      font-weight: 500;
+      color: #fff;
+      margin-bottom: 1px
+    }
+
+    .ad-sub {
+      font-size: 11px;
+      color: var(--mu)
+    }
+
+    .ad-cta {
+      padding: 8px 18px;
+      border-radius: var(--r);
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      white-space: nowrap;
+      flex-shrink: 0;
+      border: none;
+      cursor: pointer;
+      transition: opacity .2s
+    }
+
+    .ad-cta:hover {
+      opacity: .88
+    }
+
+    .ad-lbl {
+      position: absolute;
+      top: 5px;
+      right: 9px;
+      font-size: 8px;
+      color: #ffffff33;
+      letter-spacing: .5px
+    }
+
+    /* Trendyol */
+    .ad-tr {
+      background: linear-gradient(120deg, #3a1a0055, #141414);
+      border-color: #f27a1a22
+    }
+
+    .ad-tr .ad-tag {
+      color: #f27a1a
+    }
+
+    .ad-tr .ad-cta {
+      background: #f27a1a
+    }
+
+    /* PlayStation */
+    .ad-ps {
+      background: linear-gradient(120deg, #000d3555, #141414);
+      border-color: #003ca622
+    }
+
+    .ad-ps .ad-tag {
+      color: #4a9eff
+    }
+
+    .ad-ps .ad-cta {
+      background: #003ca6
+    }
+
+    /* Xbox */
+    .ad-xb {
+      background: linear-gradient(120deg, #001a0055, #141414);
+      border-color: #10772022
+    }
+
+    .ad-xb .ad-tag {
+      color: #52b043
+    }
+
+    .ad-xb .ad-cta {
+      background: #107720
+    }
+
+    /* Sponsor slot */
+    .ad-slot {
+      border-radius: var(--r);
+      border: 1px dashed #ffffff14;
+      padding: 16px;
+      margin-bottom: 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .2s;
+      background: #ffffff03
+    }
+
+    .ad-slot:hover {
+      border-color: #e5091444
+    }
+
+    .ad-slot-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px
+    }
+
+    .ad-slot-sub {
+      font-size: 11px;
+      color: var(--mu)
+    }
+
+    /* SIDEBAR ADS */
+    .sb-ad {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      border-radius: var(--r);
+      border: 0.5px solid;
+      padding: 9px 11px;
+      margin-bottom: 9px;
+      position: relative;
+      transition: transform .18s;
+      text-decoration: none
+    }
+
+    .sb-ad:hover {
+      transform: translateX(3px)
+    }
+
+    .sb-ico {
+      width: 36px;
+      height: 36px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      flex-shrink: 0
+    }
+
+    .sb-tag {
+      font-size: 8px;
+      font-weight: 700;
+      letter-spacing: 1px
+    }
+
+    .sb-ttl {
+      font-size: 11px;
+      font-weight: 500;
+      color: #fff;
+      margin-top: 1px
+    }
+
+    .sb-sub {
+      font-size: 9px;
+      color: var(--mu)
+    }
+
+    .sb-tr {
+      background: linear-gradient(120deg, #3a1a0010, #1a1a1a);
+      border-color: #f27a1a18
+    }
+
+    .sb-tr .sb-ico {
+      background: #f27a1a15
+    }
+
+    .sb-tr .sb-tag {
+      color: #f27a1a
+    }
+
+    .sb-ps {
+      background: linear-gradient(120deg, #000d3510, #1a1a1a);
+      border-color: #003ca618
+    }
+
+    .sb-ps .sb-ico {
+      background: #003ca615
+    }
+
+    .sb-ps .sb-tag {
+      color: #4a9eff
+    }
+
+    .sb-xb {
+      background: linear-gradient(120deg, #001a0010, #1a1a1a);
+      border-color: #10772018
+    }
+
+    .sb-xb .sb-ico {
+      background: #10772015
+    }
+
+    .sb-xb .sb-tag {
+      color: #52b043
+    }
+
+    .sb-slot {
+      border-radius: var(--r);
+      border: 1px dashed #ffffff10;
+      padding: 11px;
+      margin-bottom: 9px;
+      text-align: center;
+      cursor: pointer;
+      background: #ffffff02
+    }
+
+    .sb-slot:hover {
+      border-color: #e5091433
+    }
+
+    .sb-slot strong {
+      font-size: 11px;
+      color: #fff;
+      display: block;
+      margin-bottom: 3px
+    }
+
+    .sb-slot p {
+      font-size: 10px;
+      color: var(--mu)
+    }
+
+    /* ── CATS ── */
+    .cats {
+      display: flex;
+      gap: 7px;
+      margin-bottom: 18px;
+      flex-wrap: wrap
+    }
+
+    .pill {
+      padding: 5px 14px;
+      border-radius: var(--r);
+      font-size: 11px;
+      font-weight: 500;
+      border: 0.5px solid var(--bd2);
+      background: transparent;
+      color: var(--mu);
+      transition: all .2s
+    }
+
+    .pill:hover {
+      color: #fff;
+      border-color: var(--bd3)
+    }
+
+    .pill.active {
+      background: var(--or);
+      border-color: var(--or);
+      color: #fff
+    }
+
+    /* ── PAGINATION ── */
+    .pag {
+      display: flex;
+      gap: 6px;
+      justify-content: center;
+      margin-bottom: 22px;
+      flex-wrap: wrap
+    }
+
+    .pgb {
+      padding: 7px 14px;
+      border-radius: var(--r);
+      border: 0.5px solid var(--bd2);
+      background: transparent;
+      color: var(--mu);
+      font-size: 12px;
+      transition: all .2s
+    }
+
+    .pgb:hover {
+      background: #ffffff0d;
+      color: #fff
+    }
+
+    .pgb.active {
+      background: var(--or);
+      border-color: var(--or);
+      color: #fff
+    }
+
+    /* ── TRENDING SIDEBAR ── */
+    .t-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 4px;
+      border-bottom: 0.5px solid var(--bd);
+      cursor: pointer;
+      border-radius: 6px;
+      transition: all .15s
+    }
+
+    .t-item:last-child {
+      border-bottom: none
+    }
+
+    .t-item:hover {
+      background: #ffffff06;
+      padding-left: 8px
+    }
+
+    .t-num {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 22px;
+      color: #e5091428;
+      min-width: 24px;
+      text-align: center
+    }
+
+    .t-thumb {
+      width: 38px;
+      height: 54px;
+      border-radius: 5px;
+      background: var(--bg3);
+      flex-shrink: 0;
+      overflow: hidden;
+      border: 0.5px solid var(--bd)
+    }
+
+    .t-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover
+    }
+
+    .t-ph {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center
+    }
+
+    .t-ph i {
+      font-size: 15px;
+      color: var(--di)
+    }
+
+    .t-name {
+      font-size: 11px;
+      font-weight: 500;
+      color: #fff;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-bottom: 3px
+    }
+
+    .t-meta {
+      font-size: 10px;
+      color: var(--mu)
+    }
+
+    .t-meta .star {
+      color: var(--gd)
+    }
+
+    /* ── STATES ── */
+    .ls {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 60px 0;
+      gap: 12px;
+      grid-column: 1/-1
+    }
+
+    .spinner {
+      width: 32px;
+      height: 32px;
+      border: 3px solid var(--di);
+      border-top-color: var(--or);
+      border-radius: 50%;
+      animation: spin .8s linear infinite
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg)
+      }
+    }
+
+    .ls p,
+    .es p {
+      font-size: 13px;
+      color: var(--mu);
+      text-align: center;
+      max-width: 280px;
+      line-height: 1.6
+    }
+
+    .es {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 50px 0;
+      gap: 10px;
+      grid-column: 1/-1
+    }
+
+    .es i {
+      font-size: 36px;
+      color: #ff444444
+    }
+
+    .retry-btn {
+      margin-top: 6px;
+      padding: 8px 20px;
+      background: var(--or);
+      border: none;
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600
+    }
+
+    /* ── FILM MODAL ── */
+    .film-bg {
+      position: fixed;
+      inset: 0;
+      background: #000000bb;
+      z-index: 900;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(10px)
+    }
+
+    .film-bg.open {
+      display: flex
+    }
+
+    .film-modal {
+      background: #181818;
+      border: 0.5px solid var(--bd3);
+      border-radius: 12px;
+      width: 94%;
+      max-width: 800px;
+      max-height: 92vh;
+      overflow-y: auto;
+      position: relative
+    }
+
+    .fm-hero {
+      position: relative;
+      width: 100%;
+      height: 220px;
+      overflow: hidden;
+      border-radius: 12px 12px 0 0
+    }
+
+    .fm-hero img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: .65
+    }
+
+    .fm-hero-ph {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(135deg, #1a1a2e, #0a0a1a);
+      display: flex;
+      align-items: center;
+      justify-content: center
+    }
+
+    .fm-hero-ph i {
+      font-size: 52px;
+      color: var(--di)
+    }
+
+    .fm-grad {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to top, #181818 0%, transparent 60%)
+    }
+
+    .fm-x {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      background: #000000aa;
+      border: none;
+      color: #fff;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      z-index: 10;
+      cursor: pointer
+    }
+
+    .fm-x:hover {
+      background: #000000cc
+    }
+
+    .fm-body {
+      padding: 0 24px 28px
+    }
+
+    .fm-top {
+      display: flex;
+      gap: 18px;
+      margin-top: -70px;
+      position: relative;
+      z-index: 2;
+      margin-bottom: 18px;
+      align-items: flex-end
+    }
+
+    .fm-poster {
+      width: 110px;
+      height: 165px;
+      border-radius: var(--r);
+      object-fit: cover;
+      border: 2px solid #181818;
+      flex-shrink: 0;
+      background: var(--bg3)
+    }
+
+    .fm-poster-ph {
+      width: 110px;
+      height: 165px;
+      border-radius: var(--r);
+      background: var(--bg3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid #181818;
+      flex-shrink: 0
+    }
+
+    .fm-poster-ph i {
+      font-size: 32px;
+      color: var(--di)
+    }
+
+    .fm-main {
+      flex: 1;
+      min-width: 0;
+      padding-bottom: 4px
+    }
+
+    .fm-title {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 28px;
+      letter-spacing: 1px;
+      margin-bottom: 7px;
+      line-height: 1.1
+    }
+
+    .fm-meta {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px
+    }
+
+    .fm-meta span {
+      font-size: 11px;
+      color: var(--mu);
+      display: flex;
+      align-items: center;
+      gap: 4px
+    }
+
+    .fm-btns {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap
+    }
+
+    .fm-play {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 10px 22px;
+      background: var(--or);
+      border: none;
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      transition: background .2s
+    }
+
+    .fm-play:hover {
+      background: var(--or2)
+    }
+
+    .fm-fav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 18px;
+      background: #ffffff12;
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer
+    }
+
+    .fm-fav:hover {
+      background: #ffffff1a
+    }
+
+    .fm-src {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 18px;
+      background: transparent;
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      color: var(--mu);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer
+    }
+
+    .fm-sec {
+      margin-top: 20px
+    }
+
+    .fm-sec-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #fff;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 0.5px solid var(--bd)
+    }
+
+    .fm-desc {
+      font-size: 13px;
+      color: #ffffffaa;
+      line-height: 1.75
+    }
+
+    .fm-tags {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 10px
+    }
+
+    .fm-tag {
+      padding: 4px 12px;
+      border-radius: var(--r);
+      border: 0.5px solid var(--bd2);
+      font-size: 11px;
+      color: var(--mu)
+    }
+
+    /* Cast */
+    .cast-row {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 4px
+    }
+
+    .cast-row::-webkit-scrollbar {
+      display: none
+    }
+
+    .cast-card {
+      flex-shrink: 0;
+      text-align: center;
+      width: 72px;
+      cursor: pointer
+    }
+
+    .cast-av {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      margin: 0 auto 5px;
+      overflow: hidden;
+      border: 0.5px solid var(--bd2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      font-weight: 700
+    }
+
+    .cast-av img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover
+    }
+
+    .cast-name {
+      font-size: 10px;
+      color: #fff;
+      font-weight: 500;
+      line-height: 1.3
+    }
+
+    .cast-role {
+      font-size: 9px;
+      color: var(--mu);
+      margin-top: 1px
+    }
+
+    /* Comments */
+    .cm-inp-row {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 14px;
+      align-items: flex-start
+    }
+
+    .cm-av-sm {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: var(--or);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 700;
+      flex-shrink: 0;
+      margin-top: 2px
+    }
+
+    .cm-box {
+      flex: 1;
+      background: #222;
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      padding: 9px 13px;
+      color: #fff;
+      font-size: 12px;
+      font-family: 'DM Sans', sans-serif;
+      outline: none;
+      resize: none;
+      min-height: 60px
+    }
+
+    .cm-box::placeholder {
+      color: var(--mu)
+    }
+
+    .cm-box:focus {
+      border-color: #e5091444
+    }
+
+    .cm-send {
+      padding: 7px 14px;
+      background: var(--or);
+      border: none;
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      margin-top: 4px;
+      align-self: flex-end
+    }
+
+    .cm-item {
+      display: flex;
+      gap: 10px;
+      padding: 10px 0;
+      border-bottom: 0.5px solid var(--bd)
+    }
+
+    .cm-item:last-child {
+      border-bottom: none
+    }
+
+    .cm-av {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--or);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0
+    }
+
+    .cm-user {
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff;
+      margin-bottom: 3px
+    }
+
+    .cm-txt {
+      font-size: 12px;
+      color: #ffffffaa;
+      line-height: 1.5
+    }
+
+    /* Trailer */
+    .trailer-wrap {
+      border-radius: var(--r);
+      overflow: hidden;
+      border: 0.5px solid var(--bd2)
+    }
+
+    .trailer-wrap iframe {
+      display: block;
+      width: 100%;
+      height: 230px
+    }
+
+    /* ── PRE-ROLL ── */
+    .preroll-bg {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      z-index: 2000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column
+    }
+
+    .preroll-bg.open {
+      display: flex
+    }
+
+    .pr-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 820px;
+      padding: 0 16px
+    }
+
+    .pr-logo {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 16px;
+      position: absolute;
+      top: 14px;
+      left: 28px;
+      background: #000000aa;
+      padding: 4px 10px;
+      border-radius: 4px;
+      z-index: 3
+    }
+
+    .pr-logo span {
+      color: var(--or)
+    }
+
+    .pr-video {
+      width: 100%;
+      aspect-ratio: 16/9;
+      background: #0a0a0a;
+      border-radius: var(--r);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 10px;
+      border: 0.5px solid #333
+    }
+
+    .pr-video p {
+      font-size: 12px;
+      color: #555
+    }
+
+    .pr-bar {
+      position: absolute;
+      bottom: 14px;
+      right: 28px;
+      display: flex;
+      align-items: center;
+      gap: 10px
+    }
+
+    .pr-count {
+      font-size: 12px;
+      color: #fff;
+      background: #000000aa;
+      padding: 4px 10px;
+      border-radius: 4px
+    }
+
+    .pr-skip {
+      padding: 8px 16px;
+      background: #000000cc;
+      border: 0.5px solid #ffffff33;
+      border-radius: 5px;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      transition: all .2s
+    }
+
+    .pr-skip:not(:disabled):hover {
+      background: #e50914;
+      border-color: #e50914
+    }
+
+    .pr-skip:disabled {
+      opacity: .4;
+      cursor: not-allowed
+    }
+
+    .pr-label {
+      font-size: 10px;
+      color: #666;
+      text-align: center;
+      margin-top: 12px
+    }
+
+    /* ── SETUP BANNER ── */
+    .setup-banner {
+      border-radius: var(--r);
+      padding: 14px 18px;
+      margin-bottom: 20px;
+      border: 0.5px solid
+    }
+
+    .setup-banner.warn {
+      background: #e5091408;
+      border-color: #e5091433
+    }
+
+    .setup-banner.ok {
+      background: #10772008;
+      border-color: #10772033
+    }
+
+    .setup-banner h3 {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 7px
+    }
+
+    .setup-banner.warn h3 {
+      color: var(--or)
+    }
+
+    .setup-banner.ok h3 {
+      color: #52b043
+    }
+
+    .setup-banner p {
+      font-size: 11px;
+      color: var(--mu);
+      line-height: 1.6;
+      margin-bottom: 10px
+    }
+
+    .setup-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap
+    }
+
+    .setup-inp {
+      flex: 1;
+      min-width: 180px;
+      background: #2a2a2a;
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      padding: 8px 12px;
+      color: #fff;
+      font-size: 12px;
+      font-family: 'DM Sans', sans-serif;
+      outline: none
+    }
+
+    .setup-inp:focus {
+      border-color: #e5091444
+    }
+
+    .setup-btn {
+      padding: 8px 16px;
+      background: var(--or);
+      border: none;
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700
+    }
+
+    /* ── AUTH MODAL ── */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: #000000bb;
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(8px)
+    }
+
+    .modal-bg.open {
+      display: flex
+    }
+
+    .auth-modal {
+      background: #181818;
+      border: 0.5px solid var(--bd3);
+      border-radius: 12px;
+      width: 92%;
+      max-width: 400px;
+      padding: 28px;
+      position: relative;
+      box-shadow: 0 24px 60px #000000cc
+    }
+
+    .auth-x {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      background: var(--bd2);
+      border: none;
+      color: #fff;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px
+    }
+
+    .auth-x:hover {
+      background: var(--bd3)
+    }
+
+    .auth-logo {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 22px;
+      color: #fff;
+      margin-bottom: 2px;
+      letter-spacing: 1px
+    }
+
+    .auth-logo span {
+      color: var(--or)
+    }
+
+    .auth-sub {
+      font-size: 12px;
+      color: var(--mu);
+      margin-bottom: 20px
+    }
+
+    .a-tabs {
+      display: flex;
+      border-bottom: 0.5px solid var(--bd);
+      margin-bottom: 18px
+    }
+
+    .a-tab {
+      padding: 9px 18px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--mu);
+      border: none;
+      background: transparent;
+      border-bottom: 2px solid transparent;
+      transition: all .2s;
+      letter-spacing: .3px
+    }
+
+    .a-tab.active {
+      color: #fff;
+      border-bottom-color: var(--or)
+    }
+
+    .a-panel {
+      display: none
+    }
+
+    .a-panel.active {
+      display: block
+    }
+
+    .fg {
+      margin-bottom: 12px
+    }
+
+    .flbl {
+      font-size: 11px;
+      color: var(--mu);
+      display: block;
+      margin-bottom: 5px;
+      font-weight: 500
+    }
+
+    .finp {
+      width: 100%;
+      background: #2a2a2a;
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      padding: 10px 13px;
+      color: #fff;
+      font-size: 13px;
+      font-family: 'DM Sans', sans-serif;
+      outline: none;
+      transition: border-color .2s
+    }
+
+    .finp:focus {
+      border-color: #e5091455;
+      background: #333
+    }
+
+    .finp::placeholder {
+      color: var(--mu)
+    }
+
+    .pw-wrap {
+      position: relative
+    }
+
+    .pw-wrap .finp {
+      padding-right: 40px
+    }
+
+    .pw-eye {
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      color: var(--mu);
+      font-size: 15px;
+      cursor: pointer
+    }
+
+    .auth-err {
+      background: #e5091410;
+      border: 0.5px solid #e5091422;
+      border-radius: var(--r);
+      padding: 9px 13px;
+      font-size: 12px;
+      color: #ff8888;
+      margin-bottom: 12px;
+      display: none
+    }
+
+    .sub-btn {
+      width: 100%;
+      padding: 11px;
+      background: var(--or);
+      border: none;
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: background .2s;
+      margin-top: 2px;
+      letter-spacing: .3px
+    }
+
+    .sub-btn:hover {
+      background: var(--or2)
+    }
+
+    .sub-btn:disabled {
+      opacity: .6;
+      cursor: not-allowed
+    }
+
+    .divd {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 14px 0
+    }
+
+    .divd::before,
+    .divd::after {
+      content: '';
+      flex: 1;
+      height: 0.5px;
+      background: var(--bd2)
+    }
+
+    .divd span {
+      font-size: 10px;
+      color: var(--mu)
+    }
+
+    .g-btn {
+      width: 100%;
+      padding: 10px;
+      background: #2a2a2a;
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      transition: background .2s
+    }
+
+    .g-btn:hover {
+      background: #333
+    }
+
+    .g-svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0
+    }
+
+    /* ── CONTACT PAGE ── */
+    #contactPage {
+      display: none;
+      max-width: 1000px;
+      margin: 0 auto;
+      padding: 40px 32px
+    }
+
+    .cnt-hero {
+      text-align: center;
+      padding: 0 0 36px;
+      border-bottom: 0.5px solid var(--bd);
+      margin-bottom: 36px
+    }
+
+    .cnt-hero h1 {
+      font-family: 'Bebas Neue', sans-serif;
+      font-size: 42px;
+      letter-spacing: 1px;
+      margin-bottom: 10px
+    }
+
+    .cnt-hero p {
+      font-size: 14px;
+      color: var(--mu);
+      max-width: 500px;
+      margin: 0 auto;
+      line-height: 1.7
+    }
+
+    .cnt-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px
+    }
+
+    .cnt-card {
+      background: var(--bg2);
+      border: 0.5px solid var(--bd2);
+      border-radius: 10px;
+      padding: 24px
+    }
+
+    .cnt-card h3 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px
+    }
+
+    .cnt-card>p {
+      font-size: 12px;
+      color: var(--mu);
+      line-height: 1.6;
+      margin-bottom: 18px
+    }
+
+    .pkg {
+      background: var(--bg3);
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      padding: 13px 15px;
+      margin-bottom: 10px
+    }
+
+    .pkg h4 {
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px
+    }
+
+    .pkg h4 .price {
+      color: var(--or)
+    }
+
+    .pkg p {
+      font-size: 11px;
+      color: var(--mu);
+      line-height: 1.5
+    }
+
+    .cf-inp,
+    .cf-ta,
+    .cf-sel {
+      width: 100%;
+      background: #2a2a2a;
+      border: 0.5px solid var(--bd2);
+      border-radius: var(--r);
+      padding: 9px 13px;
+      color: #fff;
+      font-size: 12px;
+      font-family: 'DM Sans', sans-serif;
+      outline: none;
+      margin-bottom: 10px
+    }
+
+    .cf-inp::placeholder,
+    .cf-ta::placeholder {
+      color: var(--mu)
+    }
+
+    .cf-inp:focus,
+    .cf-ta:focus,
+    .cf-sel:focus {
+      border-color: #e5091444
+    }
+
+    .cf-ta {
+      min-height: 100px;
+      resize: vertical
+    }
+
+    .cf-sel {
+      appearance: none
+    }
+
+    .cf-lbl {
+      font-size: 11px;
+      color: var(--mu);
+      display: block;
+      margin-bottom: 5px;
+      font-weight: 500
+    }
+
+    .cf-submit {
+      width: 100%;
+      padding: 11px;
+      background: var(--or);
+      border: none;
+      border-radius: var(--r);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700
+    }
+
+    .cf-submit:hover {
+      background: var(--or2)
+    }
+
+    /* ── FOOTER ── */
+    footer {
+      border-top: 0.5px solid var(--bd);
+      padding: 32px 36px 20px;
+      position: relative;
+      z-index: 1;
+      background: var(--bg2);
+      margin-top: 40px
+    }
+
+    .ft-grid {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr 1fr 1fr;
+      gap: 32px;
+      max-width: 1200px;
+      margin: 0 auto 24px
+    }
+
+    .ft-brand .logo {
+      font-size: 22px;
+      margin-bottom: 10px
+    }
+
+    .ft-brand p {
+      font-size: 12px;
+      color: var(--mu);
+      line-height: 1.7;
+      max-width: 220px
+    }
+
+    .ft-col h4 {
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 12px;
+      letter-spacing: .5px;
+      text-transform: uppercase
+    }
+
+    .ft-col a {
+      display: block;
+      font-size: 12px;
+      color: var(--mu);
+      margin-bottom: 8px;
+      transition: color .2s
+    }
+
+    .ft-col a:hover {
+      color: var(--or)
+    }
+
+    .ft-bottom {
+      border-top: 0.5px solid var(--bd);
+      padding-top: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      max-width: 1200px;
+      margin: 0 auto
+    }
+
+    .ft-bottom p {
+      font-size: 11px;
+      color: var(--mu)
+    }
+
+    .ft-langs {
+      display: flex;
+      gap: 8px
+    }
+
+    .ft-langs a {
+      font-size: 11px;
+      color: var(--mu);
+      border: 0.5px solid var(--bd2);
+      padding: 3px 10px;
+      border-radius: 999px;
+      transition: color .2s
+    }
+
+    .ft-langs a:hover {
+      color: var(--or)
+    }
+
+    /* RESPONSIVE */
+    @media(max-width:1100px) {
+      .page-wrap {
+        grid-template-columns: 1fr
+      }
+
+      aside {
+        border-left: none;
+        border-top: 0.5px solid var(--bd)
+      }
+
+      .m-grid {
+        grid-template-columns: repeat(3, 1fr)
+      }
+
+      .ft-grid {
+        grid-template-columns: 1fr 1fr
+      }
+    }
+
+    @media(max-width:768px) {
+      header {
+        padding: 12px 16px;
+        height: auto;
+        flex-wrap: wrap;
+        gap: 10px
+      }
+
+      .srch-wrap {
+        width: 100%;
+        max-width: none;
+        order: 3
+      }
+
+      #authBtns,
+      #userMenu {
+        margin-left: auto
+      }
+
+      main {
+        padding: 16px
+      }
+
+      nav {
+        padding: 0 16px
+      }
+
+      .nav-wrap {
+        top: 0
+      }
+
+      .m-grid {
+        grid-template-columns: repeat(2, 1fr)
+      }
+
+      .cnt-grid {
+        grid-template-columns: 1fr
+      }
+
+      .ft-grid {
+        grid-template-columns: 1fr
+      }
+
+      .ft-bottom {
+        flex-direction: column;
+        text-align: center
+      }
+
+      .fm-top {
+        flex-direction: column;
+        margin-top: -40px
+      }
+
+      .fm-poster,
+      .fm-poster-ph {
+        display: none
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- TICKER -->
+  <div class="ticker">
+    <div class="tick-inner">
+      <span>Yeni: Dune Part 3</span>
+      <span>Bu hafta trending: Kara Şövalye</span>
+      <span>4K HDR filmler eklendi</span>
+      <span>Oppenheimer 4K mevcut</span>
+      <span>The Last of Us S3 yakında</span>
+      <span>Avatar 3 — Aralık 2025</span>
+      <span>Yeni: Dune Part 3</span>
+      <span>Bu hafta trending: Kara Şövalye</span>
+      <span>4K HDR filmler eklendi</span>
+      <span>Oppenheimer 4K mevcut</span>
+      <span>The Last of Us S3 yakında</span>
+      <span>Avatar 3 — Aralık 2025</span>
+    </div>
+  </div>
+
+  <!-- HEADER -->
+  <header>
+    <div class="logo">Dizi<span>flix</span><span class="logo-badge">4K</span></div>
+
+    <div class="srch-wrap">
+      <i class="ti ti-search srch-icon" aria-hidden="true"></i>
+      <input class="srch-input" id="searchInput" type="text" placeholder="Film, dizi, oyuncu ara...">
+      <div class="srch-drop" id="srchDrop"></div>
+    </div>
+
+    <div id="authBtns">
+      <button class="btn" onclick="openAuth('register')">
+        <i class="ti ti-user-plus" aria-hidden="true"></i> Kaydol
+      </button>
+      <button class="btn primary" onclick="openAuth('login')">
+        <i class="ti ti-login" aria-hidden="true"></i> Giriş Yap
+      </button>
+    </div>
+
+    <div id="userMenu">
+      <div class="u-av" id="uAvatar" onclick="ddToggle()">U</div>
+      <span class="u-name" id="uName" onclick="ddToggle()">Kullanıcı</span>
+      <div class="u-dd" id="uDd">
+        <div class="u-dd-head">
+          <div class="u-dd-name" id="uName2">Ad Soyad</div>
+          <div class="u-dd-email" id="uEmail">email@email.com</div>
+        </div>
+        <button class="dd-item"><i class="ti ti-user" aria-hidden="true"></i> Profilim</button>
+        <button class="dd-item"><i class="ti ti-heart" aria-hidden="true"></i> Favorilerim</button>
+        <button class="dd-item"><i class="ti ti-history" aria-hidden="true"></i> İzleme Geçmişi</button>
+        <button class="dd-item"><i class="ti ti-settings" aria-hidden="true"></i> Ayarlar</button>
+        <button class="dd-item red" onclick="mfSignOut()"><i class="ti ti-logout" aria-hidden="true"></i> Çıkış
+          Yap</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- NAV -->
+  <div class="nav-wrap">
+    <div class="nav-inner" id="mainNav">
+      <a href="#" class="active" data-url="https://www.4kfilmizlesene.us/turkce-dublaj-hd-filmler/"
+        data-title="Türkçe Dublaj">
+        <i class="ti ti-home" aria-hidden="true"></i> Anasayfa
+      </a>
+      <div class="nav-sep"></div>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/tur/aksiyon-filmleri/" data-title="Aksiyon">
+        <i class="ti ti-sword" aria-hidden="true"></i> Aksiyon
+      </a>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/tur/komedi-filmleri/" data-title="Komedi">
+        <i class="ti ti-mood-smile" aria-hidden="true"></i> Komedi
+      </a>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/tur/korku/" data-title="Korku">
+        <i class="ti ti-ghost" aria-hidden="true"></i> Korku
+      </a>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/tur/bilim-kurgu-filmleri/" data-title="Bilim Kurgu">
+        <i class="ti ti-rocket" aria-hidden="true"></i> Bilim Kurgu
+      </a>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/tur/dram/" data-title="Dram">Dram</a>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/tur/animasyon-filmleri/" data-title="Animasyon">Animasyon</a>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/tur/romantik/" data-title="Romantik">Romantik</a>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/tur/belgesel/" data-title="Belgesel">Belgesel</a>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/turkce-altyazili-hd-filmler/"
+        data-title="Altyazılı">Altyazılı</a>
+      <a href="#" data-url="https://www.4kfilmizlesene.us/tur/yerli-film-izle/" data-title="Yerli" class="hl">
+        <i class="ti ti-flag" aria-hidden="true"></i> Yerli
+      </a>
+      <div class="nav-sep"></div>
+      <a href="#" onclick="showPage('contact',event)">
+        <i class="ti ti-mail" aria-hidden="true"></i> Reklam / İletişim
+      </a>
+    </div>
+  </div>
+
+  <!-- ═══════════ MAIN PAGE ═══════════ -->
+  <div id="mainPage">
+    <div class="page-wrap">
+      <main>
+
+        <!-- PROXY SETUP -->
+        <div class="setup-banner warn" id="setupBanner">
+          <h3><i class="ti ti-settings" aria-hidden="true"></i> Proxy Kurulumu — Filmlerin görünmesi için gerekli</h3>
+          <p>Render.com'da ücretsiz proxy kurduktan sonra URL'ini buraya gir. <strong
+              style="color:#fff">diziflix-proxy</strong> klasörünü indir.</p>
+          <div class="setup-row">
+            <input class="setup-inp" id="proxyInput" type="text" placeholder="https://diziflix-proxy.onrender.com">
+            <button class="setup-btn" onclick="setProxy()"><i class="ti ti-check" aria-hidden="true"></i> Kaydet &
+              Başlat</button>
+          </div>
+        </div>
+
+        <!-- HERO BANNER -->
+        <div class="hero" id="hero">
+          <div class="hero-bg-ph" id="heroBgPh"></div>
+          <img class="hero-bg-img" id="heroBgImg" src="" alt="" style="display:none"
+            onerror="this.style.display='none'">
+          <div class="hero-grad"></div>
+          <div class="hero-content">
+            <div class="hero-badge"><i class="ti ti-trending-up" aria-hidden="true"></i> Bu Hafta #1</div>
+            <div class="hero-title" id="heroTitle">Diziflix'e Hoş Geldin</div>
+            <div class="hero-meta">
+              <span class="gold"><i class="ti ti-star" aria-hidden="true"></i> <span id="heroRat">—</span></span>
+              <span><i class="ti ti-calendar" aria-hidden="true"></i> 2024</span>
+              <span><i class="ti ti-hd" aria-hidden="true"></i> 4K HDR</span>
+              <span><i class="ti ti-language" aria-hidden="true"></i> TR Dublaj</span>
+            </div>
+            <div class="hero-desc" id="heroDesc">Türkiye'nin en büyük film arşivi. 4K kalitesinde, Türkçe dublaj ve
+              altyazılı. Ücretsiz izle.</div>
+            <div class="hero-btns">
+              <button class="h-play" onclick="heroPlay()"><i class="ti ti-player-play" aria-hidden="true"></i> Şimdi
+                İzle</button>
+              <button class="h-info" onclick="heroInfo()"><i class="ti ti-info-circle" aria-hidden="true"></i>
+                Detaylar</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- AD: TRENDYOL -->
+        <a href="https://www.trendyol.com" target="_blank" class="ad-full ad-tr" style="display:flex">
+          <span class="ad-lbl">Reklam</span>
+          <div class="ad-l">
+            <div class="ad-em">🛍️</div>
+            <div>
+              <div class="ad-tag">TRENDYOL</div>
+              <div class="ad-ttl">Milyonlarca ürün, en uygun fiyatlarla</div>
+              <div class="ad-sub">Hızlı teslimat · Kolay iade · Güvenli alışveriş</div>
+            </div>
+          </div>
+          <button class="ad-cta"
+            onclick="event.preventDefault();window.open('https://www.trendyol.com','_blank')">Alışverişe Başla
+            →</button>
+        </a>
+
+        <!-- CONTINUE WATCHING -->
+        <div id="cwSection" style="display:none;margin-bottom:28px">
+          <div class="sec-hdr">
+            <div class="sec-title">Kaldığın Yerden Devam Et</div>
+            <a href="#" class="sec-more">Tümünü Gör <i class="ti ti-chevron-right" aria-hidden="true"></i></a>
+          </div>
+          <div class="cw-row" id="cwRow"></div>
+        </div>
+
+        <!-- TOP 10 -->
+        <div style="margin-bottom:28px">
+          <div class="sec-hdr">
+            <div class="sec-title"><i class="ti ti-trending-up" style="color:var(--or)" aria-hidden="true"></i>
+              Türkiye'nin Top 10'u</div>
+          </div>
+          <div class="top10-row" id="top10Row">
+            <div class="ls" style="grid-column:unset;padding:20px">
+              <div class="spinner"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- COMING SOON -->
+        <div style="margin-bottom:28px">
+          <div class="sec-hdr">
+            <div class="sec-title"><i class="ti ti-clock" style="color:var(--or)" aria-hidden="true"></i> Çok Yakında
+            </div>
+          </div>
+          <div class="cs-row">
+            <div class="cs-card">
+              <div class="cs-poster">
+                <img src="https://image.tmdb.org/t/p/w300/jRXYjXNq0Cs2TcJjLkki24MLp7u.jpg" alt="Avatar 3"
+                  onerror="this.style.display='none'">
+                <div class="cs-ph" style="display:none"><i class="ti ti-movie" aria-hidden="true"></i></div>
+                <div class="cs-date">ARALIK 2025</div>
+              </div>
+              <div class="cs-title">Avatar 3</div>
+              <div class="cs-sub">James Cameron</div>
+            </div>
+            <div class="cs-card">
+              <div class="cs-poster">
+                <div class="cs-ph"><i class="ti ti-movie" aria-hidden="true"></i></div>
+                <div class="cs-date">OCAK 2026</div>
+              </div>
+              <div class="cs-title">Dune Part 3</div>
+              <div class="cs-sub">Denis Villeneuve</div>
+            </div>
+            <div class="cs-card">
+              <div class="cs-poster">
+                <div class="cs-ph"><i class="ti ti-movie" aria-hidden="true"></i></div>
+                <div class="cs-date">ŞUBAT 2026</div>
+              </div>
+              <div class="cs-title">The Last of Us S3</div>
+              <div class="cs-sub">HBO Dizisi</div>
+            </div>
+            <div class="cs-card">
+              <div class="cs-poster">
+                <div class="cs-ph"><i class="ti ti-movie" aria-hidden="true"></i></div>
+                <div class="cs-date">MART 2026</div>
+              </div>
+              <div class="cs-title">Black Panther 3</div>
+              <div class="cs-sub">Marvel Studios</div>
+            </div>
+            <div class="cs-card">
+              <div class="cs-poster">
+                <div class="cs-ph"><i class="ti ti-movie" aria-hidden="true"></i></div>
+                <div class="cs-date">NİSAN 2026</div>
+              </div>
+              <div class="cs-title">Stranger Things S5</div>
+              <div class="cs-sub">Netflix Dizisi</div>
+            </div>
+            <div class="cs-card">
+              <div class="cs-poster">
+                <div class="cs-ph"><i class="ti ti-movie" aria-hidden="true"></i></div>
+                <div class="cs-date">HAZİRAN 2026</div>
+              </div>
+              <div class="cs-title">Avengers: Secret Wars</div>
+              <div class="cs-sub">Marvel Studios</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CATS + TITLE -->
+        <div class="cats" id="catRow">
+          <button class="pill active">Tümü</button>
+          <button class="pill">Aksiyon</button>
+          <button class="pill">Komedi</button>
+          <button class="pill">Korku</button>
+          <button class="pill">Dram</button>
+          <button class="pill">Animasyon</button>
+          <button class="pill">Bilim Kurgu</button>
+        </div>
+
+        <div class="sec-hdr">
+          <div class="sec-title" id="secTitle">Türkçe Dublaj Filmler</div>
+          <a href="#" class="sec-more">Tümünü Gör <i class="ti ti-chevron-right" aria-hidden="true"></i></a>
+        </div>
+
+        <div class="m-grid" id="movieGrid">
+          <div class="ls">
+            <div class="spinner"></div>
+            <p>Proxy kurulumunu tamamla, filmler yüklensin...</p>
+          </div>
+        </div>
+
+        <!-- AD: PLAYSTATION MID -->
+        <a href="https://www.playstation.com" target="_blank" class="ad-full ad-ps" style="display:flex">
+          <span class="ad-lbl">Reklam</span>
+          <div class="ad-l">
+            <div class="ad-em">🎮</div>
+            <div>
+              <div class="ad-tag">PLAYSTATION</div>
+              <div class="ad-ttl">PS5 & PS Plus — Yüzlerce oyun seni bekliyor</div>
+              <div class="ad-sub">Ücretsiz aylık oyunlar · Eksklusif başlıklar · Online çok oyunculu</div>
+            </div>
+          </div>
+          <button class="ad-cta"
+            onclick="event.preventDefault();window.open('https://www.playstation.com','_blank')">Keşfet →</button>
+        </a>
+
+        <div class="pag" id="pag"></div>
+
+        <!-- SPONSOR SLOT -->
+        <div class="ad-slot" onclick="showPage('contact',null)">
+          <div class="ad-slot-title"><i class="ti ti-ad" aria-hidden="true"></i> Bu Alan Sizin Reklamınız İçin</div>
+          <div class="ad-slot-sub">Reklam vermek için İletişim sayfasına gidin →</div>
+        </div>
+
+        <!-- AD: XBOX BOTTOM -->
+        <a href="https://www.xbox.com" target="_blank" class="ad-full ad-xb" style="display:flex">
+          <span class="ad-lbl">Reklam</span>
+          <div class="ad-l">
+            <div class="ad-em">🟢</div>
+            <div>
+              <div class="ad-tag">XBOX GAME PASS</div>
+              <div class="ad-ttl">300+ oyun — Aylık abonelikle sınırsız oyna</div>
+              <div class="ad-sub">PC · Console · Cloud Gaming · EA Play dahil</div>
+            </div>
+          </div>
+          <button class="ad-cta" onclick="event.preventDefault();window.open('https://www.xbox.com','_blank')">Dene
+            →</button>
+        </a>
+
+      </main>
+
+      <!-- SIDEBAR -->
+      <aside>
+
+        <!-- Sidebar Ads -->
+        <a href="https://www.trendyol.com" target="_blank" class="sb-ad sb-tr">
+          <span class="ad-lbl" style="font-size:7px">Reklam</span>
+          <div class="sb-ico">🛍️</div>
+          <div>
+            <div class="sb-tag">TRENDYOL</div>
+            <div class="sb-ttl">Kampanya başladı!</div>
+            <div class="sb-sub">%70'e varan indirim</div>
+          </div>
+        </a>
+
+        <a href="https://www.playstation.com" target="_blank" class="sb-ad sb-ps">
+          <span class="ad-lbl" style="font-size:7px">Reklam</span>
+          <div class="sb-ico">🎮</div>
+          <div>
+            <div class="sb-tag">PLAYSTATION</div>
+            <div class="sb-ttl">PS5 — Stokta!</div>
+            <div class="sb-sub">PS Plus 3 ay hediye</div>
+          </div>
+        </a>
+
+        <a href="https://www.xbox.com" target="_blank" class="sb-ad sb-xb">
+          <span class="ad-lbl" style="font-size:7px">Reklam</span>
+          <div class="sb-ico">🟢</div>
+          <div>
+            <div class="sb-tag">XBOX</div>
+            <div class="sb-ttl">Game Pass Ultimate</div>
+            <div class="sb-sub">İlk ay ₺1</div>
+          </div>
+        </a>
+
+        <div class="sb-slot" onclick="showPage('contact',null)">
+          <strong><i class="ti ti-ad" aria-hidden="true"></i> Reklam Alanı</strong>
+          <p>Sponsorluk için tıkla →</p>
+        </div>
+
+        <!-- Trending -->
+        <div style="margin-top:6px">
+          <div class="sec-hdr" style="margin-bottom:12px">
+            <div class="sec-title" style="font-size:17px">En Çok İzlenenler</div>
+          </div>
+          <div id="trendingList">
+            <div style="display:flex;align-items:center;gap:10px;padding:16px 0">
+              <div class="spinner" style="width:22px;height:22px;border-width:2px"></div>
+              <span style="font-size:12px;color:var(--mu)">Yükleniyor...</span>
+            </div>
+          </div>
+        </div>
+
+      </aside>
+    </div>
+  </div><!-- /mainPage -->
+
+  <!-- ═══════════ CONTACT PAGE ═══════════ -->
+  <div id="contactPage">
+    <div style="max-width:1000px;margin:0 auto;padding:40px 32px">
+      <div class="cnt-hero">
+        <h1>Reklam & İletişim</h1>
+        <p>Diziflix'te reklam verin — binlerce film severi ile buluşun. Farklı reklam paketlerimiz için bize ulaşın.</p>
+      </div>
+      <div class="cnt-grid">
+        <div class="cnt-card">
+          <h3><i class="ti ti-ad" style="color:var(--or)" aria-hidden="true"></i> Reklam Paketlerimiz</h3>
+          <p>Tüm reklamlar "Reklam" etiketi ile açıkça belirtilir. Hedef kitlenize ulaşın.</p>
+          <div class="pkg">
+            <h4>Banner Reklam <span class="price">₺500/ay</span></h4>
+            <p>Ana sayfada tam genişlikte banner. Logo + başlık + açıklama + CTA butonu. Trendyol formatında.</p>
+          </div>
+          <div class="pkg">
+            <h4>Sidebar Reklam <span class="price">₺250/ay</span></h4>
+            <p>Her sayfanın sağ sütununda. Logo + başlık + alt başlık. Sürekli görünür.</p>
+          </div>
+          <div class="pkg">
+            <h4>Pre-Roll Video <span class="price">₺800/ay</span></h4>
+            <p>Film başlamadan önce 15 saniyelik reklam. 10 saniye sonra atlanabilir. En etkili format.</p>
+          </div>
+          <div class="pkg">
+            <h4>Sponsor Paketi <span class="price">₺1.500/ay</span></h4>
+            <p>Tüm reklam alanları + hero banner + pre-roll + özel tanıtım bölümü. Maksimum görünürlük.</p>
+          </div>
+        </div>
+        <div class="cnt-card">
+          <h3><i class="ti ti-mail" style="color:var(--or)" aria-hidden="true"></i> Bize Ulaşın</h3>
+          <p>Formu doldurun, 24 saat içinde dönelim.</p>
+          <label class="cf-lbl">Ad Soyad / Şirket</label>
+          <input class="cf-inp" type="text" placeholder="Şirket adınız">
+          <label class="cf-lbl">E-posta</label>
+          <input class="cf-inp" type="email" placeholder="iletisim@sirket.com">
+          <label class="cf-lbl">Telefon</label>
+          <input class="cf-inp" type="tel" placeholder="+90 5xx xxx xx xx">
+          <label class="cf-lbl">Reklam Paketi</label>
+          <select class="cf-sel">
+            <option>Banner Reklam — ₺500/ay</option>
+            <option>Sidebar Reklam — ₺250/ay</option>
+            <option>Pre-Roll Video — ₺800/ay</option>
+            <option>Sponsor Paketi — ₺1.500/ay</option>
+            <option>Özel Teklif İstiyorum</option>
+          </select>
+          <label class="cf-lbl">Mesajınız</label>
+          <textarea class="cf-ta" placeholder="Reklam içeriği, bütçe veya sorularınızı yazın..."></textarea>
+          <button class="cf-submit" onclick="alert('Mesajınız gönderildi! En geç 24 saat içinde dönüş yapacağız. 🎬')">
+            <i class="ti ti-send" aria-hidden="true"></i> Gönder
+          </button>
+        </div>
+      </div>
+      <div style="text-align:center;margin-top:28px">
+        <button class="btn primary" onclick="showPage('main',null)">
+          <i class="ti ti-arrow-left" aria-hidden="true"></i> Ana Sayfaya Dön
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FOOTER -->
+  <footer>
+    <div class="ft-grid">
+      <div class="ft-brand">
+        <div class="logo" style="font-size:22px;margin-bottom:10px">Dizi<span>flix</span></div>
+        <p>En güncel filmler ve diziler. 4K, 1080p, HD kalitesinde. Türkçe dublaj ve altyazı seçenekleriyle.</p>
+      </div>
+      <div class="ft-col">
+        <h4>Kategoriler</h4>
+        <a href="#">Aksiyon</a><a href="#">Komedi</a><a href="#">Korku</a>
+        <a href="#">Bilim Kurgu</a><a href="#">Dram</a><a href="#">Animasyon</a>
+      </div>
+      <div class="ft-col">
+        <h4>Keşfet</h4>
+        <a href="#">Yeni Filmler</a><a href="#">Top 10</a>
+        <a href="#">Türkçe Dublaj</a><a href="#">Altyazılı</a><a href="#">Yerli</a>
+      </div>
+      <div class="ft-col">
+        <h4>Kurumsal</h4>
+        <a href="#" onclick="showPage('contact',event)">Reklam Ver</a>
+        <a href="#">Hakkımızda</a><a href="#">Gizlilik Politikası</a>
+        <a href="#">Kullanım Şartları</a><a href="#">DMCA</a>
+      </div>
+    </div>
+    <div class="ft-bottom">
+      <p>© 2026 Diziflix — Tüm hakları saklıdır. İçerikler üçüncü taraf kaynaklardan sağlanmaktadır.</p>
+      <div class="ft-langs">
+        <a href="#">🇹🇷 TR</a><a href="#">🇬🇧 EN</a><a href="#">🇦🇿 AZ</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- AUTH MODAL -->
+  <div class="modal-bg" id="authModal">
+    <div class="auth-modal">
+      <button class="auth-x" onclick="closeAuth()"><i class="ti ti-x" aria-hidden="true"></i></button>
+      <div class="auth-logo">Dizi<span>flix</span></div>
+      <div class="auth-sub">Binlerce filmi ücretsiz izle</div>
+      <div class="a-tabs">
+        <button class="a-tab active" id="aTabL" onclick="aSwitch('login')">Giriş Yap</button>
+        <button class="a-tab" id="aTabR" onclick="aSwitch('register')">Kayıt Ol</button>
+      </div>
+      <div class="auth-err" id="authErr"></div>
+
+      <!-- LOGIN -->
+      <div class="a-panel active" id="panelL">
+        <div class="fg">
+          <label class="flbl">E-posta</label>
+          <input class="finp" id="lEmail" type="email" placeholder="ornek@email.com">
+        </div>
+        <div class="fg">
+          <label class="flbl">Şifre</label>
+          <div class="pw-wrap">
+            <input class="finp" id="lPass" type="password" placeholder="••••••••">
+            <button class="pw-eye" onclick="togglePw('lPass',this)"><i class="ti ti-eye"
+                aria-hidden="true"></i></button>
+          </div>
+        </div>
+        <button class="sub-btn" id="lBtn" onclick="mfLogin()">
+          <i class="ti ti-login" aria-hidden="true"></i> Giriş Yap
+        </button>
+        <div class="divd"><span>veya</span></div>
+        <button class="g-btn" onclick="mfGoogle()">
+          <svg class="g-svg" viewBox="0 0 24 24">
+            <path fill="#4285F4"
+              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+            <path fill="#34A853"
+              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+            <path fill="#FBBC05"
+              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
+            <path fill="#EA4335"
+              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+          </svg>
+          Google ile Giriş Yap
+        </button>
+      </div>
+
+      <!-- REGISTER -->
+      <div class="a-panel" id="panelR">
+        <div class="fg">
+          <label class="flbl">Ad Soyad</label>
+          <input class="finp" id="rName" type="text" placeholder="Adınız Soyadınız">
+        </div>
+        <div class="fg">
+          <label class="flbl">E-posta</label>
+          <input class="finp" id="rEmail" type="email" placeholder="ornek@email.com">
+        </div>
+        <div class="fg">
+          <label class="flbl">Şifre</label>
+          <div class="pw-wrap">
+            <input class="finp" id="rPass" type="password" placeholder="En az 6 karakter">
+            <button class="pw-eye" onclick="togglePw('rPass',this)"><i class="ti ti-eye"
+                aria-hidden="true"></i></button>
+          </div>
+        </div>
+        <div class="fg">
+          <label class="flbl">Şifre Tekrar</label>
+          <div class="pw-wrap">
+            <input class="finp" id="rConf" type="password" placeholder="Şifrenizi tekrar girin">
+            <button class="pw-eye" onclick="togglePw('rConf',this)"><i class="ti ti-eye"
+                aria-hidden="true"></i></button>
+          </div>
+        </div>
+        <button class="sub-btn" id="rBtn" onclick="mfRegister()">
+          <i class="ti ti-user-plus" aria-hidden="true"></i> Ücretsiz Kayıt Ol
+        </button>
+        <div class="divd"><span>veya</span></div>
+        <button class="g-btn" onclick="mfGoogle()">
+          <svg class="g-svg" viewBox="0 0 24 24">
+            <path fill="#4285F4"
+              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+            <path fill="#34A853"
+              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+            <path fill="#FBBC05"
+              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
+            <path fill="#EA4335"
+              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+          </svg>
+          Google ile Kayıt Ol
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FILM MODAL -->
+  <div class="film-bg" id="filmBg">
+    <div class="film-modal">
+      <button class="fm-x" id="fmX"><i class="ti ti-x" aria-hidden="true"></i></button>
+      <div id="fmContent"></div>
+    </div>
+  </div>
+
+  <!-- PRE-ROLL AD -->
+  <div class="preroll-bg" id="prerollBg">
+    <div class="pr-wrap">
+      <div class="pr-logo">Dizi<span>flix</span></div>
+      <div class="pr-video">
+        <div style="font-size:32px;margin-bottom:8px">📺</div>
+        <p>Reklam yükleniyor...</p>
+        <p style="font-size:10px;color:#444;margin-top:4px">Buraya sponsor video reklamı gelecek</p>
+      </div>
+      <div class="pr-bar">
+        <span class="pr-count" id="prCount">15</span>
+        <button class="pr-skip" id="prSkip" disabled onclick="skipPreroll()">Atla →</button>
+      </div>
+    </div>
+    <div class="pr-label">Bu reklam Diziflix'i ücretsiz tutmaya yardımcı olur</div>
+  </div>
+
+  <script>
+    // ── VARS ──
+    let PROXY = "https://diziflix-proxy.onrender.com/";
+    let curUrl = "https://www.4kfilmizlesene.us/turkce-dublaj-hd-filmler/";
+    let curPage = 1, totalPg = 8, tLoaded = false, herofilm = null, pendingfilm = null;
+    let heroFilm = null; // Hər iki ehtimalı qoruyuruq ki, xəta verməsin
+
+    // ── INIT ──
+    // ── INIT ──
+    if (PROXY) {
+      if (document.getElementById('proxyInput')) {
+        document.getElementById('proxyInput').value = PROXY;
+      }
+      setBannerOk();
+      init();
+    }
+
+    async function init() {
+      await loadPage(1);
+      try { loadTrending(); } catch (e) { }
+    }
+
+    function setProxy() {
+      if (document.getElementById('proxyInput')) {
+        PROXY = document.getElementById('proxyInput').value.trim().replace(/\/$/, '');
+        setBannerOk();
+        init();
+      }
+    }
+
+    function setBannerOk() {
+      const b = document.getElementById('setupBanner');
+      if (b) {
+        b.className = 'setup-banner ok';
+        const h3 = b.querySelector('h3');
+        if (h3) h3.innerHTML = '<i class="li ti-check" aria-hidden="true"></i> Proxy Bağlantısı Aktiv - Filmler Yükleniyor...';
+      }
+    }
+
+    // 🔥 KÖHNƏ FETCHDOC ARTIQ SİLİNDİ, ÇÜNKİ FİREBASE BUNA EHTİYAC DUYURMUR!
+
+    // ── FETCH ──
+    async function fetchDoc(url) {
+      if (!PROXY) throw new Error('no proxy');
+      const base = PROXY.replace(/\/$/, '');
+      const r = await fetch(`${base}/fetch/${url}`);
+      if (!r.ok) throw new Error('fail');
+      return new DOMParser().parseFromString(await r.text(), 'text/html');
+    }
+
+    function parseFilms(doc) {
+      return Array.from(doc.querySelectorAll('div.film-box')).map(b => {
+        const title = b.querySelector('div.name')?.textContent?.trim() || '';
+        const href = b.querySelector('a')?.getAttribute('href') || '#';
+        let poster = b.querySelector('div.img img')?.getAttribute('data-lazy-src') || '';
+        if (!poster) poster = b.querySelector('div.img img')?.getAttribute('src') || '';
+        const rating = b.querySelector('.imdb,.puan')?.textContent?.trim() || '';
+        return { title, href, poster, rating };
+      }).filter(f => f.title);
+    }
+
+    // ── CARD HTML ──
+    function cardHTML(f, i) {
+      const badge = i % 3 === 0 ? 'b4k' : i % 2 === 0 ? 'b1080' : 'hd';
+      const btxt = i % 3 === 0 ? '4K' : i % 2 === 0 ? '1080p' : 'HD';
+      const he = enc(f.href), te = enc(f.title), pe = enc(f.poster), re = enc(f.rating);
+      return `<div class="card" onclick="openFilm('${he}','${te}','${pe}','${re}')">
+    <div class="c-wrap">
+      ${f.poster ? `<img src="${f.poster}" alt="${f.title}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">` : ''}
+      <div class="c-ph" style="${f.poster ? 'display:none' : 'display:flex'}">
+        <i class="ti ti-movie" aria-hidden="true"></i>
+        <span>${f.title.toUpperCase()}</span>
+      </div>
+      <span class="c-flags">🇹🇷</span>
+      <span class="c-badge ${badge}">${btxt}</span>
+      ${f.rating ? `<span class="c-rat">★ ${f.rating}</span>` : ''}
+      <div class="c-ov">
+        <div class="c-play"><i class="ti ti-player-play" aria-hidden="true"></i></div>
+        <p style="font-size:10px;color:#ffffffaa;margin-top:2px">${f.title}</p>
+      </div>
+    </div>
+    <div class="c-info">
+      <div class="c-title">${f.title}</div>
+      <div class="c-year">4kfilmizlesene · ${btxt}</div>
+    </div>
+  </div>`;
+    }
+
+    // ── LOAD PAGE ──
+    async function loadPage(page) {
+      curPage = page;
+      const grid = document.getElementById('movieGrid');
+      grid.innerHTML = `<div class="ls"><div class="spinner"></div><p>Filmler yükleniyor...</p></div>`;
+      document.getElementById('pag').innerHTML = '';
+
+      try {
+        if (!PROXY) throw new Error('no proxy');
+
+        // Səhifə 1 üçün əsas URL, digər səhifələr üçün /page/N/ əlavə edirik
+        const pageUrl = page > 1
+          ? curUrl.replace(/\/?$/, '/') + `page/${page}/`
+          : curUrl;
+
+        const doc = await fetchDoc(pageUrl);
+        const films = parseFilms(doc);
+        if (!films.length) throw new Error('empty');
+
+        // Filmləri ekrana çıxarırıq
+        grid.innerHTML = films.map((f, i) => cardHTML(f, i)).join('');
+        buildPag();
+
+        // Hero və Top 10 sahələrini təhlükəsiz şəkildə doldururuq
+        if (page === 1) {
+          herofilm = films[0];
+          heroFilm = films[0]; // Konsoldakı o iki fərqli dəyişən xətasını tam aradan qaldırırıq
+
+          if (document.getElementById('heroTitle')) document.getElementById('heroTitle').textContent = films[0].title;
+          if (document.getElementById('heroRat')) document.getElementById('heroRat').textContent = films[0].rating;
+
+          if (films[0].poster && document.getElementById('heroBgImg')) {
+            const img = document.getElementById('heroBgImg');
+            img.src = films[0].poster;
+            img.style.display = 'block';
+            if (document.getElementById('heroBgPh')) document.getElementById('heroBgPh').style.display = 'none';
+          }
+          if (typeof buildTop10 === 'function') buildTop10(films.slice(0, 10));
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch (e) {
+        console.error("Xəta detalları:", e);
+        grid.innerHTML = `<div class="es">
+          <i class="ti ti-wifi-off" aria-hidden="true"></i>
+          <p>Filmler yüklenemedi. Proxy bağlantısını kontrol edin.</p>
+          <button class="retry-btn" onclick="loadPage(${page})">Tekrar Dene</button>
+        </div>`;
+        if (page === 1 && document.getElementById('top10Row')) {
+          document.getElementById('top10Row').innerHTML =
+            `<div class="ls" style="grid-column:unset;padding:20px"><p style="color:var(--mu);font-size:12px">Yüklenemedi</p></div>`;
+        }
+      }
+    }
+
+    function buildTop10(films) {
+      document.getElementById('top10Row').innerHTML = films.map((f, i) => `
+    <div class="t10" onclick="openFilm('${enc(f.href)}','${enc(f.title)}','${enc(f.poster)}','${enc(f.rating)}')">
+      <div class="t10-num">${i + 1}</div>
+      <div class="t10-poster">
+        ${f.poster
+          ? `<img src="${f.poster}" alt="${f.title}" loading="lazy" onerror="this.parentElement.innerHTML='<div class=t10-ph><i class=ti ti-movie aria-hidden=true></i></div>'">`
+          : `<div class="t10-ph"><i class="ti ti-movie" aria-hidden="true"></i></div>`}
+      </div>
+    </div>`).join('');
+    }
+    function buildPag() {
+      const p = curPage;
+      let h = '';
+      if (p > 1) h += `<button class="pgb" onclick="loadPage(${p - 1})">←</button>`;
+      for (let i = Math.max(1, p - 2); i <= Math.min(totalPg, p + 2); i++)
+        h += `<button class="pgb ${i === p ? 'active' : ''}" onclick="loadPage(${i})">${i}</button>`;
+      if (p < totalPg) h += `<button class="pgb" onclick="loadPage(${p + 1})">→</button>`;
+      document.getElementById('pag').innerHTML = h;
+    }
+
+    // ── TRENDING ──
+    async function loadTrending() {
+      if (!PROXY || tLoaded) return;
+      try {
+        const doc = await fetchDoc('https://www.4kfilmizlesene.us/turkce-dublaj-hd-filmler/');
+        const films = parseFilms(doc).slice(0, 8);
+        document.getElementById('trendingList').innerHTML = films.map((f, i) => `
+      <div class="t-item" onclick="openFilm('${enc(f.href)}','${enc(f.title)}','${enc(f.poster)}','${enc(f.rating)}')">
+        <span class="t-num">${i + 1}</span>
+        <div class="t-thumb">
+          ${f.poster
+            ? `<img src="${f.poster}" loading="lazy" alt="${f.title}" onerror="this.parentElement.innerHTML='<div class=t-ph><i class=ti ti-movie></i></div>'">`
+            : `<div class="t-ph"><i class="ti ti-movie" aria-hidden="true"></i></div>`}
+        </div>
+        <div style="flex:1;min-width:0">
+          <div class="t-name">${f.title}</div>
+          <div class="t-meta">${f.rating ? `<span class="star">★</span> ${f.rating}` : 'HD · 4kfilmizlesene'}</div>
+        </div>
+      </div>`).join('');
+        tLoaded = true;
+      } catch (e) {
+        console.error("Trending xətası:", e);
+        const tl = document.getElementById('trendingList');
+        if (tl) tl.innerHTML = '<p style="color:var(--mu);font-size:12px;padding:8px 0">Yüklenemedi</p>';
+      }
+    }
+
+    // ── HERO ──
+    function heroPlay() { if (heroFilm) openFilm(enc(heroFilm.href), enc(heroFilm.title), enc(heroFilm.poster), enc(heroFilm.rating || '')); }
+    function heroInfo() { if (heroFilm) openFilm(enc(heroFilm.href), enc(heroFilm.title), enc(heroFilm.poster), enc(heroFilm.rating || '')); }
+
+    // ── FILM MODAL ──
+    async function openFilm(he, te, pe, re) {
+      const href = dec(he), title = dec(te), poster = dec(pe), rating = dec(re);
+      document.getElementById('filmBg').classList.add('open');
+      document.body.style.overflow = 'hidden';
+
+      const av = window._mfUser ? (window._mfUser.displayName || window._mfUser.email)[0].toUpperCase() : '?';
+
+      document.getElementById('fmContent').innerHTML = `
+    <div class="fm-hero">
+      ${poster
+          ? `<img src="${poster}" alt="${title}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">`
+          : ''}
+      <div class="fm-hero-ph" style="${poster ? 'display:none' : ''}">
+        <i class="ti ti-movie" style="font-size:52px;color:var(--di)" aria-hidden="true"></i>
+      </div>
+      <div class="fm-grad"></div>
+    </div>
+    <div class="fm-body">
+      <div class="fm-top">
+        ${poster
+          ? `<img class="fm-poster" src="${poster}" alt="${title}" onerror="this.style.display='none'">`
+          : `<div class="fm-poster-ph"><i class="ti ti-movie" style="font-size:32px;color:var(--di)" aria-hidden="true"></i></div>`}
+        <div class="fm-main">
+          <div class="fm-title">${title}</div>
+          <div class="fm-meta" id="fmMeta">
+            ${rating ? `<span><i class="ti ti-star" style="color:var(--gd)" aria-hidden="true"></i> IMDb ${rating}</span>` : ''}
+            <span><i class="ti ti-world" aria-hidden="true"></i> 4kfilmizlesene.us</span>
+            <span><i class="ti ti-hd" aria-hidden="true"></i> HD/4K</span>
+          </div>
+          <div class="fm-btns">
+            <button class="fm-play" onclick="startWatch('${he}','${te}','${pe}','${re}')">
+              <i class="ti ti-player-play" aria-hidden="true"></i> İzle
+            </button>
+            <button class="fm-fav" onclick="addFav('${he}','${te}','${pe}')">
+              <i class="ti ti-heart" aria-hidden="true"></i> Favorile
+            </button>
+            <a href="${href}" target="_blank" class="fm-src">
+              <i class="ti ti-external-link" aria-hidden="true"></i> Kaynak
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div class="fm-sec">
+        <div class="fm-sec-title"><i class="ti ti-file-text" aria-hidden="true"></i> Açıklama</div>
+        <div class="fm-desc" id="fmDesc">
+          <div class="spinner" style="width:20px;height:20px;border-width:2px"></div>
+        </div>
+        <div class="fm-tags" id="fmTags"></div>
+      </div>
+
+      <div class="fm-sec" id="fmCastSec" style="display:none">
+        <div class="fm-sec-title"><i class="ti ti-users" aria-hidden="true"></i> Oyuncular</div>
+        <div class="cast-row" id="fmCast"></div>
+      </div>
+
+      <div class="fm-sec" id="fmTrailerSec" style="display:none">
+        <div class="fm-sec-title"><i class="ti ti-player-play" aria-hidden="true"></i> Fragman</div>
+        <div class="trailer-wrap" id="fmTrailer"></div>
+      </div>
+
+      <div class="fm-sec">
+        <div class="fm-sec-title"><i class="ti ti-message-circle" aria-hidden="true"></i> Yorumlar</div>
+        <div class="cm-inp-row">
+          <div class="cm-av-sm">${av}</div>
+          <div style="flex:1">
+            <textarea class="cm-box" id="commentInput"
+              placeholder="${window._mfUser ? 'Yorumunuzu yazın...' : 'Yorum yapmak için giriş yapın'}"></textarea>
+            <button class="cm-send" onclick="submitComment('${href}','${title}')">
+              <i class="ti ti-send" aria-hidden="true"></i> Gönder
+            </button>
+          </div>
+        </div>
+        <div id="commentsList">
+          <p style="color:var(--mu);font-size:12px;padding:8px 0">Yorumlar yükleniyor...</p>
+        </div>
+      </div>
+    </div>`;
+
+      // Load details async
+      try {
+        const doc = await fetchDoc(href);
+        const desc = doc.querySelector('div.description')?.textContent?.trim() || 'Açıklama bulunamadı.';
+        const year = doc.querySelector("span[itemprop='dateCreated']")?.textContent?.trim() || '';
+        const tags = Array.from(doc.querySelectorAll("div.category a")).map(t => t.textContent.trim()).filter(Boolean).slice(0, 6);
+        const actors = Array.from(doc.querySelectorAll('.actors, .oyuncular, [class*="actor"]')).map(a => a.textContent?.trim()).filter(Boolean);
+        const director = doc.querySelector('.director,.yonetmen,[class*="direct"]')?.textContent?.trim() || '';
+        const trailer = doc.querySelector('div.container iframe, .video-box iframe')?.getAttribute('src') || '';
+
+        const el = id => document.getElementById(id);
+        if (el('fmDesc')) el('fmDesc').textContent = desc;
+        if (year && el('fmMeta'))
+          el('fmMeta').insertAdjacentHTML('beforeend', `<span><i class="ti ti-calendar" aria-hidden="true"></i> ${year}</span>`);
+        if (director && el('fmMeta'))
+          el('fmMeta').insertAdjacentHTML('beforeend', `<span><i class="ti ti-video" aria-hidden="true"></i> ${director}</span>`);
+        if (tags.length && el('fmTags'))
+          el('fmTags').innerHTML = tags.map(t => `<span class="fm-tag">${t}</span>`).join('');
+
+        // Cast
+        if (actors.length && el('fmCastSec')) {
+          el('fmCastSec').style.display = 'block';
+          const colors = ['#e50914', '#7b2fff', '#3b82f6', '#22c55e', '#f59e0b', '#8b5cf6', '#ec4899'];
+          el('fmCast').innerHTML = actors.slice(0, 10).map((a, i) => `
+        <div class="cast-card">
+          <div class="cast-av" style="background:${colors[i % colors.length]}">
+            ${a.trim()[0]?.toUpperCase() || '?'}
+          </div>
+          <div class="cast-name">${a.trim().split(' ').slice(0, 2).join(' ')}</div>
+          <div class="cast-role">Oyuncu</div>
+        </div>`).join('');
+        }
+
+        // Trailer
+        if (trailer && el('fmTrailerSec')) {
+          el('fmTrailerSec').style.display = 'block';
+          el('fmTrailer').innerHTML = `<iframe src="${trailer}" width="100%" height="230" frameborder="0" allowfullscreen></iframe>`;
+        }
+
+        // Comments
+        if (typeof loadComments === 'function') loadComments(href);
+
+      } catch (ex) {
+        const d = document.getElementById('fmDesc');
+        if (d) d.textContent = 'Detaylar yüklenemedi.';
+        if (typeof loadComments === 'function') loadComments(href);
+      }
+    }
+
+    document.getElementById('filmBg').addEventListener('click', ev => { if (ev.target === ev.currentTarget) closeFilm(); });
+    document.getElementById('fmX').addEventListener('click', closeFilm);
+    function closeFilm() {
+      document.getElementById('filmBg').classList.remove('open');
+      document.body.style.overflow = '';
+      document.getElementById('fmContent').innerHTML = '';
+    }
+
+    // ── PRE-ROLL ──
+    function startWatch(he, te, pe, re) {
+      closeFilm();
+      pendingFilm = { href: dec(he), title: dec(te), poster: dec(pe), rating: dec(re) };
+      launchPreroll();
+    }
+    let prTimer = null;
+    function launchPreroll() {
+      const bg = document.getElementById('prerollBg');
+      bg.classList.add('open');
+      document.body.style.overflow = 'hidden';
+      let s = 15;
+      const cnt = document.getElementById('prCount');
+      const skip = document.getElementById('prSkip');
+      skip.disabled = true;
+      cnt.textContent = `${s} sn`;
+      prTimer = setInterval(() => {
+        s--;
+        cnt.textContent = `${s} sn`;
+        if (s <= 10) skip.disabled = false;
+        if (s <= 0) { clearInterval(prTimer); skipPreroll(); }
+      }, 1000);
+    }
+    function skipPreroll() {
+      clearInterval(prTimer);
+      document.getElementById('prerollBg').classList.remove('open');
+      document.body.style.overflow = '';
+      if (pendingFilm) {
+        window.open(pendingFilm.href, '_blank');
+        saveWatch(pendingFilm);
+        pendingFilm = null;
+      }
+    }
+
+    // ── WATCH HISTORY ──
+    function saveWatch(film) {
+      if (!window._mfUser) return;
+      const key = `df_cw_${window._mfUser.uid}`;
+      let h = JSON.parse(localStorage.getItem(key) || '[]');
+      h = h.filter(f => f.href !== film.href);
+      h.unshift({ ...film, prog: Math.floor(Math.random() * 70) + 15, ts: Date.now() });
+      h = h.slice(0, 12);
+      localStorage.setItem(key, JSON.stringify(h));
+      renderCW();
+    }
+    function renderCW() {
+      if (!window._mfUser) return;
+      const key = `df_cw_${window._mfUser.uid}`;
+      const h = JSON.parse(localStorage.getItem(key) || '[]');
+      if (!h.length) return;
+      document.getElementById('cwSection').style.display = 'block';
+      document.getElementById('cwRow').innerHTML = h.map(f => `
+    <div class="cw-card" onclick="openFilm('${enc(f.href)}','${enc(f.title)}','${enc(f.poster || '')}','${enc(f.rating || '')}')">
+      <div class="cw-poster">
+        ${f.poster
+          ? `<img src="${f.poster}" loading="lazy" alt="${f.title}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">` : ''}
+        <div class="cw-ph" style="${f.poster ? 'display:none' : 'display:flex'}">
+          <i class="ti ti-movie" aria-hidden="true"></i>
+        </div>
+        <div class="cw-prog"><div class="cw-prog-in" style="width:${f.prog || 30}%"></div></div>
+        <div class="cw-play-ov"><div class="cw-play-icon"><i class="ti ti-player-play" aria-hidden="true"></i></div></div>
+      </div>
+      <div class="cw-title">${f.title}</div>
+      <div class="cw-sub">%${f.prog || 30} tamamlandı</div>
+    </div>`).join('');
+    }
+
+    // ── FAVORITES ──
+    function addFav(he, te, pe) {
+      if (!window._mfUser) { openAuth('login'); return; }
+      const film = { href: dec(he), title: dec(te), poster: dec(pe) };
+      const key = `df_fav_${window._mfUser.uid}`;
+      let favs = JSON.parse(localStorage.getItem(key) || '[]');
+      if (!favs.find(f => f.href === film.href)) {
+        favs.unshift(film);
+        localStorage.setItem(key, JSON.stringify(favs));
+        alert(`"${film.title}" favorilere eklendi! ❤️`);
+      } else { alert('Zaten favorilerinizde.'); }
+    }
+
+    // ── SEARCH ──
+    let stimer = null;
+    document.getElementById('searchInput').addEventListener('input', ev => {
+      clearTimeout(stimer);
+      const q = ev.target.value.trim();
+      const drop = document.getElementById('srchDrop');
+      if (!q) { drop.classList.remove('show'); return; }
+      stimer = setTimeout(async () => {
+        if (!PROXY) {
+          drop.innerHTML = '<div style="padding:12px 14px;font-size:12px;color:var(--mu)">Önce proxy kurulumu yap.</div>';
+          drop.classList.add('show');
+          return;
+        }
+        drop.innerHTML = '<div style="padding:12px 14px;font-size:12px;color:var(--mu);display:flex;align-items:center;gap:8px"><div class="spinner" style="width:14px;height:14px;border-width:2px"></div> Aranıyor...</div>';
+        drop.classList.add('show');
+        try {
+          const doc = await fetchDoc(`https://www.4kfilmizlesene.us/?s=${encodeURIComponent(q)}`);
+          const films = parseFilms(doc).slice(0, 7);
+          if (!films.length) {
+            drop.innerHTML = '<div style="padding:12px 14px;font-size:12px;color:var(--mu)">Sonuç bulunamadı.</div>';
+            return;
+          }
+          drop.innerHTML = films.map(f => `
+        <div class="srch-item" onclick="
+          openFilm('${enc(f.href)}','${enc(f.title)}','${enc(f.poster)}','${enc(f.rating)}');
+          document.getElementById('srchDrop').classList.remove('show');
+          document.getElementById('searchInput').value='';">
+          <div class="si-thumb">
+            ${f.poster
+              ? `<img src="${f.poster}" alt="${f.title}" onerror="this.parentElement.innerHTML='<i class=ti ti-movie style=font-size:18px;color:var(--di)></i>'">`
+              : `<i class="ti ti-movie" style="font-size:18px;color:var(--di)" aria-hidden="true"></i>`}
+          </div>
+          <div class="srch-info">
+            <div class="si-title">${f.title}</div>
+            <div class="si-meta">${f.rating ? `★ ${f.rating} · ` : ''}HD · 4kfilmizlesene</div>
+          </div>
+        </div>`).join('');
+        } catch (e) {
+          drop.innerHTML = '<div style="padding:12px 14px;font-size:12px;color:var(--mu)">Arama başarısız.</div>';
+        }
+      }, 400);
+    });
+    document.addEventListener('click', ev => { if (!ev.target.closest('.srch-wrap')) document.getElementById('srchDrop').classList.remove('show'); });
+
+    // ── NAV ──
+    document.getElementById('mainNav').addEventListener('click', ev => {
+      const a = ev.target.closest('a[data-url]');
+      if (!a) return;
+      ev.preventDefault();
+      document.querySelectorAll('#mainNav a').forEach(x => x.classList.remove('active'));
+      a.classList.add('active');
+      curUrl = a.dataset.url;
+      document.getElementById('secTitle').textContent = a.dataset.title;
+      tLoaded = false;
+      loadPage(1);
+      loadTrending();
+      showPage('main', null);
+    });
+
+    document.getElementById('catRow').addEventListener('click', ev => {
+      if (!ev.target.classList.contains('pill')) return;
+      document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+      ev.target.classList.add('active');
+    });
+
+    // ── PAGES ──
+    function showPage(p, ev) {
+      if (ev) ev.preventDefault();
+      document.getElementById('mainPage').style.display = p === 'main' ? 'block' : 'none';
+      document.getElementById('contactPage').style.display = p === 'contact' ? 'block' : 'none';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // ── AUTH MODAL ──
+    function openAuth(tab = 'login') {
+      document.getElementById('authModal').classList.add('open');
+      document.body.style.overflow = 'hidden';
+      aSwitch(tab); clearAErr();
+    }
+    function closeAuth() {
+      document.getElementById('authModal').classList.remove('open');
+      document.body.style.overflow = '';
+      clearAErr();
+    }
+    document.getElementById('authModal').addEventListener('click', ev => { if (ev.target === ev.currentTarget) closeAuth(); });
+
+    function aSwitch(tab) {
+      document.getElementById('aTabL').classList.toggle('active', tab === 'login');
+      document.getElementById('aTabR').classList.toggle('active', tab === 'register');
+      document.getElementById('panelL').classList.toggle('active', tab === 'login');
+      document.getElementById('panelR').classList.toggle('active', tab === 'register');
+      clearAErr();
+    }
+    function showAErr(m) { const e = document.getElementById('authErr'); e.textContent = m; e.style.display = 'block'; }
+    function clearAErr() { const e = document.getElementById('authErr'); e.textContent = ''; e.style.display = 'none'; }
+    function setBusy(on) { ['lBtn', 'rBtn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = on; }); }
+
+    function togglePw(id, btn) {
+      const inp = document.getElementById(id);
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+      btn.innerHTML = inp.type === 'text' ? '<i class="ti ti-eye-off"></i>' : '<i class="ti ti-eye"></i>';
+    }
+
+    ['lEmail', 'lPass'].forEach(id => document.getElementById(id)?.addEventListener('keydown', e => { if (e.key === 'Enter') mfLogin(); }));
+    ['rName', 'rEmail', 'rPass', 'rConf'].forEach(id => document.getElementById(id)?.addEventListener('keydown', e => { if (e.key === 'Enter') mfRegister(); }));
+
+    // ── USER DROPDOWN ──
+    function ddToggle() {
+      const dd = document.getElementById('uDd');
+      if (window._mfUser) {
+        document.getElementById('uName2').textContent = window._mfUser.displayName || window._mfUser.email.split('@')[0];
+      }
+      dd.classList.toggle('open');
+    }
+    function ddClose() { document.getElementById('uDd').classList.remove('open'); }
+    document.addEventListener('click', ev => { if (!ev.target.closest('#userMenu')) ddClose(); });
+
+    // ── UTILS ──
+    const enc = s => encodeURIComponent(s || '');
+    const dec = s => { try { return decodeURIComponent(s || '') } catch (e) { return s || '' } };
+  </script>
+</body>
+
+</html>
